@@ -9,7 +9,7 @@ import {
 // === Type Definitions ===
 interface SensorsData { co2: number; temp: number; hum: number; evap: number; }
 interface ActuatorData { mode: 'auto' | 'manual'; state: boolean; }
-interface ActuatorsData { blower: ActuatorData; compressor: ActuatorData; exhaust: ActuatorData; mistmaker: ActuatorData; }
+interface ActuatorsData { blower: ActuatorData; compressor: ActuatorData; mistmaker: ActuatorData; }
 interface Setpoints { tempMin: number; tempMax: number; humMin: number; humMax: number; co2Min: number; co2Max: number; evapMin: number; evapMax: number; }
 interface LogRow {
   date: string;
@@ -19,7 +19,6 @@ interface LogRow {
   evap?: number | string;
   comp?: number | string | boolean;
   mist?: number | string | boolean;
-  exhaust?: number | string | boolean;
   blower?: number | string | boolean;
 }
 
@@ -270,8 +269,8 @@ function DataLogViewer() {
       // Urutkan dari yang terbaru ke terlama
       allRows.reverse();
 
-      const header = "Waktu,Suhu (°C),Kelembaban (%),Kompresor,Mist Maker,Exhaust,Blower\r\n";
-      const csv = allRows.map(r => `"${r.date || ''}",${r.temp || 0},${r.hum || 0},${formatActuator(r.comp)},${formatActuator(r.mist)},${formatActuator(r.exhaust)},${formatActuator(r.blower)}`).join("\r\n");
+      const header = "Waktu,Suhu (°C),Kelembaban (%),Kompresor,Mist Maker,Blower\r\n";
+      const csv = allRows.map(r => `"${r.date || ''}",${r.temp || 0},${r.hum || 0},${formatActuator(r.comp)},${formatActuator(r.mist)},${formatActuator(r.blower)}`).join("\r\n");
       const blob = new Blob(["\uFEFF" + header + csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -378,7 +377,7 @@ function DataLogViewer() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr style={{ background: 'color-mix(in srgb, var(--surface-container-lowest) 30%, transparent)' }}>
-                  {['Timestamp', 'Suhu (°C)', 'Kelembaban (%)', 'Kompresor', 'Mist Maker', 'Exhaust', 'Blower'].map((h, i) => (
+                  {['Timestamp', 'Suhu (°C)', 'Kelembaban (%)', 'Kompresor', 'Mist Maker', 'Blower'].map((h, i) => (
                     <th key={i} className={`py-3 px-6 text-xs font-semibold uppercase tracking-wider ${i > 0 ? 'text-right' : ''}`}
                       style={{ color: 'var(--on-surface-variant)' }}>{h}</th>
                   ))}
@@ -388,7 +387,6 @@ function DataLogViewer() {
                 {data.map((row, i) => {
                   const compVal = formatActuator(row.comp);
                   const mistVal = formatActuator(row.mist);
-                  const exhaustVal = formatActuator(row.exhaust);
                   const blowerVal = formatActuator(row.blower);
                   return (
                     <tr key={i} className="transition-colors border-t"
@@ -406,11 +404,6 @@ function DataLogViewer() {
                       <td className="py-3 px-6 text-right">
                         <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${mistVal === 'ON' ? 'text-emerald-400 bg-emerald-500/15' : mistVal === 'OFF' ? 'text-zinc-400 bg-zinc-500/15' : 'text-zinc-500'}`}>
                           {mistVal}
-                        </span>
-                      </td>
-                      <td className="py-3 px-6 text-right">
-                        <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${exhaustVal === 'ON' ? 'text-emerald-400 bg-emerald-500/15' : exhaustVal === 'OFF' ? 'text-zinc-400 bg-zinc-500/15' : 'text-zinc-500'}`}>
-                          {exhaustVal}
                         </span>
                       </td>
                       <td className="py-3 px-6 text-right">
@@ -535,7 +528,7 @@ export default function RealtimeDashboard() {
   const [sensors, setSensors] = useState<SensorsData>({ co2: 0, temp: 0, hum: 0, evap: 0 });
   const [actuators, setActuators] = useState<ActuatorsData>({
     blower: { mode: 'auto', state: false }, compressor: { mode: 'auto', state: false },
-    exhaust: { mode: 'auto', state: false }, mistmaker: { mode: 'auto', state: false }
+    mistmaker: { mode: 'auto', state: false }
   });
   const [setpoints, setSetpoints] = useState<Setpoints>({
     tempMin: 20, tempMax: 28, humMin: 80, humMax: 95,
@@ -589,6 +582,7 @@ export default function RealtimeDashboard() {
             const updated = { ...prev };
             let changed = false;
             for (const key in p.actuators) {
+              if (!(key in updated)) continue;
               const pending = (lastCommandTime.current as any)[key + '_pending'];
               
               if (pending) {
@@ -687,12 +681,11 @@ export default function RealtimeDashboard() {
                 {/* === Actuator Status Grid === */}
                 <motion.div 
                   initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}
-                  className="md:col-span-12 grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4"
+                  className="md:col-span-12 grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4"
                 >
                   {[
                     { key: 'compressor', name: 'Compressor AC', icon: 'mode_fan', color: 'var(--secondary)' },
                     { key: 'mistmaker', name: 'Mist Maker', icon: 'cloud', color: 'var(--tertiary)' },
-                    { key: 'exhaust', name: 'Exhaust Fan', icon: 'air', color: 'var(--primary)' },
                     { key: 'blower', name: 'Blower Indoor', icon: 'toys', color: 'var(--primary-fixed)' }
                   ].map(act => {
                     const data = actuators[act.key as keyof ActuatorsData];
@@ -749,7 +742,7 @@ export default function RealtimeDashboard() {
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr style={{ background: 'color-mix(in srgb, var(--surface-container) 40%, transparent)' }}>
-                            {['Timestamp', 'Suhu (°C)', 'Kelembaban (%)', 'Kompresor', 'Mist Maker', 'Exhaust', 'Blower'].map((h, i) => (
+                            {['Timestamp', 'Suhu (°C)', 'Kelembaban (%)', 'Kompresor', 'Mist Maker', 'Blower'].map((h, i) => (
                               <th key={i} className={`py-2.5 px-5 text-[10px] font-semibold uppercase tracking-widest ${i > 0 ? 'text-right' : ''}`} style={{ color: 'var(--on-surface-variant)' }}>{h}</th>
                             ))}
                           </tr>
@@ -758,7 +751,6 @@ export default function RealtimeDashboard() {
                           {recentLogs.slice(0, 5).map((row, i) => {
                             const compVal = formatActuator(row.comp);
                             const mistVal = formatActuator(row.mist);
-                            const exhaustVal = formatActuator(row.exhaust);
                             const blowerVal = formatActuator(row.blower);
                             return (
                               <tr key={i}
@@ -772,7 +764,6 @@ export default function RealtimeDashboard() {
                                 <td className="py-3 px-5 text-right font-bold text-sm" style={{ color: 'var(--tertiary)' }}>{row.hum}</td>
                                 <td className="py-3 px-5 text-right text-xs font-semibold">{compVal}</td>
                                 <td className="py-3 px-5 text-right text-xs font-semibold">{mistVal}</td>
-                                <td className="py-3 px-5 text-right text-xs font-semibold">{exhaustVal}</td>
                                 <td className="py-3 px-5 text-right text-xs font-semibold">{blowerVal}</td>
                               </tr>
                             );
