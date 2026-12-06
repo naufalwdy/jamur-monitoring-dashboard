@@ -233,6 +233,13 @@ function DataLogViewer() {
   const [displayLimit, setDisplayLimit] = useState<number>(200);
   const [error, setError] = useState('');
 
+  // State untuk modal pilih rentang download CSV
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportMode, setExportMode] = useState<'range' | 'all'>('range');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [exportError, setExportError] = useState('');
+
   const logLabels: Record<string, string> = { '2m': 'Per 2 Menit', '1h': 'Rata-rata 1 Jam' };
 
   useEffect(() => {
@@ -249,41 +256,118 @@ function DataLogViewer() {
     return () => unsubscribe();
   }, [logType, displayLimit]);
 
+  const toDatetimeLocal = (d: Date) => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const getLatestValidDate = (): Date => {
+    const valid = data.find(r => r.date && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(r.date));
+    if (valid) {
+      const parsed = new Date(valid.date.replace(' ', 'T'));
+      if (!isNaN(parsed.getTime())) return parsed;
+    }
+    return new Date();
+  };
+
+  const openExportModal = () => {
+    setExportError('');
+    const validRows = data.filter(r => r.date && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(r.date));
+    if (!startDate || !endDate) {
+      if (validRows.length > 0) {
+        const newest = validRows[0].date.slice(0, 16).replace(' ', 'T');
+        const oldest = validRows[validRows.length - 1].date.slice(0, 16).replace(' ', 'T');
+        setStartDate(oldest);
+        setEndDate(newest);
+      } else {
+        const now = new Date();
+        const prev = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+        setStartDate(toDatetimeLocal(prev));
+        setEndDate(toDatetimeLocal(now));
+      }
+    }
+    setShowExportModal(true);
+  };
+
+  const applyPresetHours = (hours: number) => {
+    const latest = getLatestValidDate();
+    const start = new Date(latest.getTime() - hours * 60 * 60 * 1000);
+    setStartDate(toDatetimeLocal(start));
+    setEndDate(toDatetimeLocal(latest));
+    setExportMode('range');
+    setExportError('');
+  };
+
   const downloadCSV = async () => {
     try {
+      setExportError('');
+      if (exportMode === 'range') {
+        if (!startDate || !endDate) {
+          setExportError('Silakan pilih tanggal & jam mulai serta selesai.');
+          return;
+        }
+        if (startDate > endDate) {
+          setExportError('Tanggal mulai tidak boleh lebih besar dari tanggal selesai.');
+          return;
+        }
+      }
+
       setExporting(true);
-      // Mengambil seluruh data dari Firebase tanpa batasan limitToLast
       const snapshot = await get(ref(db, 'logs/' + logType));
-      
+
       if (!snapshot.exists()) {
-        alert("Belum ada data log untuk diekspor.");
+        setExportError('Belum ada data log di database untuk diekspor.');
         setExporting(false);
         return;
       }
 
-      const allRows: LogRow[] = [];
+      let rows: LogRow[] = [];
       snapshot.forEach((child) => {
-        allRows.push(child.val());
+        rows.push(child.val());
       });
 
-      // Urutkan dari yang terbaru ke terlama
-      allRows.reverse();
+      let filename = '';
+      if (exportMode === 'range') {
+        const startCompare = startDate.replace('T', ' ') + ':00';
+        const endCompare = endDate.replace('T', ' ') + ':59';
+        rows = rows.filter(r =>
+          r.date &&
+          /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(r.date) &&
+          r.date >= startCompare &&
+          r.date <= endCompare
+        );
+        if (rows.length === 0) {
+          setExportError('Tidak ada data pada rentang waktu yang dipilih.');
+          setExporting(false);
+          return;
+        }
+        rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+        const sTag = startDate.replace('T', '_').replace(/:/g, '-');
+        const eTag = endDate.replace('T', '_').replace(/:/g, '-');
+        filename = `log_${logType}_${sTag}_sd_${eTag}_${rows.length}_data.csv`;
+      } else {
+        rows.reverse();
+        filename = `log_${logType}_semua_${rows.length}_data_${new Date().toISOString().slice(0, 10)}.csv`;
+      }
 
-      const header = "Waktu,Suhu (°C),Kelembaban (%),Kompresor,Mist Maker,Blower\r\n";
-      const csv = allRows.map(r => `"${r.date || ''}",${r.temp || 0},${r.hum || 0},${formatActuator(r.comp)},${formatActuator(r.mist)},${formatActuator(r.blower)}`).join("\r\n");
+      const header = "Waktu,Suhu (°C),Kelembaban (%),Kompresor,Evaporator,Mist Maker\r\n";
+      const csv = rows
+        .map(r => `"${r.date || ''}",${r.temp || 0},${r.hum || 0},${formatActuator(r.comp)},${formatActuator(r.blower)},${formatActuator(r.mist)}`)
+        .join("\r\n");
       const blob = new Blob(["\uFEFF" + header + csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.setAttribute('download', `log_${logType}_semua_${allRows.length}_data_${new Date().toISOString().slice(0, 10)}.csv`);
+      a.setAttribute('download', filename);
       document.body.appendChild(a);
       a.click();
       setTimeout(() => {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       }, 250);
+      setShowExportModal(false);
     } catch (err: any) {
-      alert("Gagal mengunduh data: " + (err?.message || err));
+      setExportError('Gagal mengunduh data: ' + (err?.message || err));
     } finally {
       setExporting(false);
     }
@@ -323,10 +407,10 @@ function DataLogViewer() {
               </div>
             </div>
 
-            {/* Tombol Export Seluruh CSV */}
+            {/* Tombol Download CSV (buka modal pilih rentang) */}
             <button
               type="button"
-              onClick={downloadCSV}
+              onClick={openExportModal}
               disabled={exporting || loading}
               className="flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer active:scale-95 hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed select-none shadow-sm relative z-20"
               style={{
@@ -334,12 +418,12 @@ function DataLogViewer() {
                 color: 'var(--primary)',
                 border: '1px solid color-mix(in srgb, var(--primary) 30%, transparent)'
               }}
-              title="Unduh SELURUH data riwayat dari database tanpa batasan (format CSV)"
+              title="Pilih rentang waktu atau unduh seluruh data riwayat (format CSV)"
             >
               <span className={`material-symbols-outlined text-base ${exporting ? 'animate-spin' : ''}`}>
                 {exporting ? 'sync' : 'download'}
               </span>
-              {exporting ? 'Mengunduh...' : 'Export Semua CSV'}
+              {exporting ? 'Mengunduh...' : 'Download CSV'}
             </button>
 
             {/* Pilihan Interval 2 Menit / 1 Jam */}
@@ -362,7 +446,7 @@ function DataLogViewer() {
             </div>
           </div>
         </div>
-      <div className="overflow-x-auto">
+        <div className="overflow-x-auto">
           {loading ? (
             <div className="p-16 flex flex-col items-center gap-3" style={{ color: 'var(--on-surface-variant)' }}>
               <span className="material-symbols-outlined text-4xl animate-spin">sync</span>
@@ -377,7 +461,7 @@ function DataLogViewer() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr style={{ background: 'color-mix(in srgb, var(--surface-container-lowest) 30%, transparent)' }}>
-                  {['Timestamp', 'Suhu (°C)', 'Kelembaban (%)', 'Kompresor', 'Mist Maker', 'Blower'].map((h, i) => (
+                  {['Timestamp', 'Suhu (°C)', 'Kelembaban (%)', 'Kompresor', 'Evaporator', 'Mist Maker'].map((h, i) => (
                     <th key={i} className={`py-3 px-6 text-xs font-semibold uppercase tracking-wider ${i > 0 ? 'text-right' : ''}`}
                       style={{ color: 'var(--on-surface-variant)' }}>{h}</th>
                   ))}
@@ -386,8 +470,8 @@ function DataLogViewer() {
               <tbody style={{ color: 'var(--on-surface)' }}>
                 {data.map((row, i) => {
                   const compVal = formatActuator(row.comp);
+                  const evapVal = formatActuator(row.blower);
                   const mistVal = formatActuator(row.mist);
-                  const blowerVal = formatActuator(row.blower);
                   return (
                     <tr key={i} className="transition-colors border-t"
                       style={{ borderColor: 'color-mix(in srgb, var(--outline-variant) 8%, transparent)' }}
@@ -402,13 +486,13 @@ function DataLogViewer() {
                         </span>
                       </td>
                       <td className="py-3 px-6 text-right">
-                        <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${mistVal === 'ON' ? 'text-emerald-400 bg-emerald-500/15' : mistVal === 'OFF' ? 'text-zinc-400 bg-zinc-500/15' : 'text-zinc-500'}`}>
-                          {mistVal}
+                        <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${evapVal === 'ON' ? 'text-emerald-400 bg-emerald-500/15' : evapVal === 'OFF' ? 'text-zinc-400 bg-zinc-500/15' : 'text-zinc-500'}`}>
+                          {evapVal}
                         </span>
                       </td>
                       <td className="py-3 px-6 text-right">
-                        <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${blowerVal === 'ON' ? 'text-emerald-400 bg-emerald-500/15' : blowerVal === 'OFF' ? 'text-zinc-400 bg-zinc-500/15' : 'text-zinc-500'}`}>
-                          {blowerVal}
+                        <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${mistVal === 'ON' ? 'text-emerald-400 bg-emerald-500/15' : mistVal === 'OFF' ? 'text-zinc-400 bg-zinc-500/15' : 'text-zinc-500'}`}>
+                          {mistVal}
                         </span>
                       </td>
                     </tr>
@@ -419,6 +503,174 @@ function DataLogViewer() {
           )}
         </div>
       </div>
+
+      {/* Modal Pilih Rentang Download CSV */}
+      <AnimatePresence>
+        {showExportModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            style={{ background: 'rgba(0, 0, 0, 0.65)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+            onClick={() => !exporting && setShowExportModal(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 12 }}
+              onClick={e => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl p-6 flex flex-col gap-5 shadow-2xl"
+              style={{
+                background: 'var(--surface-container-low)',
+                border: '1px solid color-mix(in srgb, var(--outline-variant) 25%, transparent)',
+                color: 'var(--on-surface)'
+              }}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold" style={{ color: 'var(--on-surface)' }}>Download Data CSV</h3>
+                  <p className="text-xs mt-1" style={{ color: 'var(--on-surface-variant)' }}>
+                    Interval aktif: <span className="font-semibold" style={{ color: 'var(--primary)' }}>{logLabels[logType]}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !exporting && setShowExportModal(false)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-white/10"
+                  style={{ color: 'var(--on-surface-variant)' }}
+                >
+                  <span className="material-symbols-outlined text-lg">close</span>
+                </button>
+              </div>
+
+              {/* Pilihan Mode: Rentang Waktu vs Semua Data */}
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl" style={{ background: 'var(--surface-container-high)' }}>
+                <button
+                  type="button"
+                  onClick={() => { setExportMode('range'); setExportError(''); }}
+                  className="py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer"
+                  style={{
+                    background: exportMode === 'range' ? 'var(--primary)' : 'transparent',
+                    color: exportMode === 'range' ? 'var(--on-primary)' : 'var(--on-surface-variant)'
+                  }}
+                >
+                  Pilih Rentang Waktu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setExportMode('all'); setExportError(''); }}
+                  className="py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer"
+                  style={{
+                    background: exportMode === 'all' ? 'var(--primary)' : 'transparent',
+                    color: exportMode === 'all' ? 'var(--on-primary)' : 'var(--on-surface-variant)'
+                  }}
+                >
+                  Semua Data
+                </button>
+              </div>
+
+              {exportMode === 'range' ? (
+                <div className="flex flex-col gap-4">
+                  {/* Preset cepat */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--on-surface-variant)' }}>Cepat:</span>
+                    {[
+                      { label: '24 Jam', hours: 24 },
+                      { label: '3 Hari', hours: 72 },
+                      { label: '7 Hari', hours: 168 },
+                    ].map(p => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => applyPresetHours(p.hours)}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-all hover:brightness-110 active:scale-95"
+                        style={{
+                          background: 'color-mix(in srgb, var(--secondary) 15%, transparent)',
+                          color: 'var(--secondary)',
+                          border: '1px solid color-mix(in srgb, var(--secondary) 25%, transparent)'
+                        }}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--on-surface-variant)' }}>
+                      Dari Tanggal & Jam
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={startDate}
+                      onChange={e => { setStartDate(e.target.value); setExportError(''); }}
+                      className="w-full rounded-xl px-3.5 py-2.5 text-sm font-medium focus:outline-none"
+                      style={{
+                        background: 'var(--surface-container)',
+                        border: '1px solid var(--outline-variant)',
+                        color: 'var(--on-surface)'
+                      }}
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--on-surface-variant)' }}>
+                      Sampai Tanggal & Jam
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={endDate}
+                      onChange={e => { setEndDate(e.target.value); setExportError(''); }}
+                      className="w-full rounded-xl px-3.5 py-2.5 text-sm font-medium focus:outline-none"
+                      style={{
+                        background: 'var(--surface-container)',
+                        border: '1px solid var(--outline-variant)',
+                        color: 'var(--on-surface)'
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl p-4 text-xs leading-relaxed"
+                  style={{ background: 'color-mix(in srgb, var(--primary) 8%, transparent)', color: 'var(--on-surface-variant)', border: '1px solid color-mix(in srgb, var(--primary) 20%, transparent)' }}>
+                  Seluruh riwayat data log <span className="font-semibold" style={{ color: 'var(--on-surface)' }}>{logLabels[logType]}</span> yang tersimpan di database Firebase akan diunduh ke dalam satu file CSV.
+                </div>
+              )}
+
+              {exportError && (
+                <p className="text-xs font-semibold px-3 py-2 rounded-lg"
+                  style={{ background: 'color-mix(in srgb, var(--error) 15%, transparent)', color: 'var(--error)' }}>
+                  {exportError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => setShowExportModal(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer transition-all hover:bg-white/5 disabled:opacity-50"
+                  style={{ color: 'var(--on-surface-variant)' }}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={downloadCSV}
+                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95 hover:brightness-110 disabled:opacity-50 shadow-md"
+                  style={{ background: 'var(--primary)', color: 'var(--on-primary)' }}
+                >
+                  <span className={`material-symbols-outlined text-base ${exporting ? 'animate-spin' : ''}`}>
+                    {exporting ? 'sync' : 'download'}
+                  </span>
+                  {exporting ? 'Mengunduh...' : 'Unduh CSV'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -684,9 +936,9 @@ export default function RealtimeDashboard() {
                   className="md:col-span-12 grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4"
                 >
                   {[
-                    { key: 'compressor', name: 'Compressor AC', icon: 'mode_fan', color: 'var(--secondary)' },
-                    { key: 'mistmaker', name: 'Mist Maker', icon: 'cloud', color: 'var(--tertiary)' },
-                    { key: 'blower', name: 'Blower Indoor', icon: 'toys', color: 'var(--primary-fixed)' }
+                    { key: 'compressor', name: 'Kompresor', icon: 'mode_fan', color: 'var(--secondary)' },
+                    { key: 'blower', name: 'Evaporator', icon: 'toys', color: 'var(--primary-fixed)' },
+                    { key: 'mistmaker', name: 'Mist Maker', icon: 'cloud', color: 'var(--tertiary)' }
                   ].map(act => {
                     const data = actuators[act.key as keyof ActuatorsData];
                     return (
@@ -742,7 +994,7 @@ export default function RealtimeDashboard() {
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr style={{ background: 'color-mix(in srgb, var(--surface-container) 40%, transparent)' }}>
-                            {['Timestamp', 'Suhu (°C)', 'Kelembaban (%)', 'Kompresor', 'Mist Maker', 'Blower'].map((h, i) => (
+                            {['Timestamp', 'Suhu (°C)', 'Kelembaban (%)', 'Kompresor', 'Evaporator', 'Mist Maker'].map((h, i) => (
                               <th key={i} className={`py-2.5 px-5 text-[10px] font-semibold uppercase tracking-widest ${i > 0 ? 'text-right' : ''}`} style={{ color: 'var(--on-surface-variant)' }}>{h}</th>
                             ))}
                           </tr>
@@ -763,8 +1015,8 @@ export default function RealtimeDashboard() {
                                 <td className="py-3 px-5 text-right font-bold text-sm" style={{ color: 'var(--secondary)' }}>{row.temp}</td>
                                 <td className="py-3 px-5 text-right font-bold text-sm" style={{ color: 'var(--tertiary)' }}>{row.hum}</td>
                                 <td className="py-3 px-5 text-right text-xs font-semibold">{compVal}</td>
-                                <td className="py-3 px-5 text-right text-xs font-semibold">{mistVal}</td>
                                 <td className="py-3 px-5 text-right text-xs font-semibold">{blowerVal}</td>
+                                <td className="py-3 px-5 text-right text-xs font-semibold">{mistVal}</td>
                               </tr>
                             );
                           })}
