@@ -7,16 +7,14 @@ import {
 } from 'recharts';
 
 // === Type Definitions ===
-interface SensorsData { co2: number; temp: number; hum: number; evap: number; }
+interface SensorsData { temp: number; hum: number; }
 interface ActuatorData { mode: 'auto' | 'manual'; state: boolean; }
 interface ActuatorsData { blower: ActuatorData; compressor: ActuatorData; mistmaker: ActuatorData; }
-interface Setpoints { tempMin: number; tempMax: number; humMin: number; humMax: number; co2Min: number; co2Max: number; evapMin: number; evapMax: number; }
+interface Setpoints { tempMin: number; tempMax: number; humMin: number; humMax: number; }
 interface LogRow {
   date: string;
   temp: number | string;
   hum: number | string;
-  co2?: number | string;
-  evap?: number | string;
   comp?: number | string | boolean;
   mist?: number | string | boolean;
   blower?: number | string | boolean;
@@ -32,8 +30,8 @@ const formatActuator = (val: any): string => {
 type Page = 'dashboard' | 'logs' | 'admin';
 
 // === Module-level constants (not recreated on every render) ===
-const PARAM_COLORS = { co2: 'var(--primary)', temp: 'var(--secondary)', hum: 'var(--tertiary)', evap: 'var(--primary-fixed-dim)' } as const;
-const PARAM_KEYS   = { co2: 'CO₂ ppm', temp: 'Temperature °C', hum: 'Humidity %', evap: 'Evap Temp °C' } as const;
+const PARAM_COLORS = { temp: 'var(--secondary)', hum: 'var(--tertiary)' } as const;
+const PARAM_KEYS   = { temp: 'Temperature °C', hum: 'Humidity %' } as const;
 
 // === Generic status helper (replaces 4 duplicate functions) ===
 const getStatus = (val: number, min: number, max: number): 'good' | 'warning' => val >= min && val <= max ? 'good' : 'warning';
@@ -680,8 +678,6 @@ function SetpointsViewer({ currentSetpoints, onSave }: { currentSetpoints: Setpo
   const [form, setForm] = useState<Record<keyof Setpoints, string>>({
     tempMin: String(currentSetpoints.tempMin), tempMax: String(currentSetpoints.tempMax),
     humMin: String(currentSetpoints.humMin), humMax: String(currentSetpoints.humMax),
-    co2Min: String(currentSetpoints.co2Min), co2Max: String(currentSetpoints.co2Max),
-    evapMin: String(currentSetpoints.evapMin), evapMax: String(currentSetpoints.evapMax),
   });
   const [saved, setSaved] = useState(false);
 
@@ -693,11 +689,9 @@ function SetpointsViewer({ currentSetpoints, onSave }: { currentSetpoints: Setpo
     const final: Setpoints = {
       tempMin: parse(form.tempMin, currentSetpoints.tempMin), tempMax: parse(form.tempMax, currentSetpoints.tempMax),
       humMin: parse(form.humMin, currentSetpoints.humMin), humMax: parse(form.humMax, currentSetpoints.humMax),
-      co2Min: parse(form.co2Min, currentSetpoints.co2Min), co2Max: parse(form.co2Max, currentSetpoints.co2Max),
-      evapMin: parse(form.evapMin, currentSetpoints.evapMin), evapMax: parse(form.evapMax, currentSetpoints.evapMax),
     };
     onSave(final);
-    setForm({ tempMin: String(final.tempMin), tempMax: String(final.tempMax), humMin: String(final.humMin), humMax: String(final.humMax), co2Min: String(final.co2Min), co2Max: String(final.co2Max), evapMin: String(final.evapMin), evapMax: String(final.evapMax) });
+    setForm({ tempMin: String(final.tempMin), tempMax: String(final.tempMax), humMin: String(final.humMin), humMax: String(final.humMax) });
     setSaved(true); setTimeout(() => setSaved(false), 4000);
   };
 
@@ -777,14 +771,13 @@ export default function RealtimeDashboard() {
   const [isDark, setIsDark] = useState(true);
 
   // Data states
-  const [sensors, setSensors] = useState<SensorsData>({ co2: 0, temp: 0, hum: 0, evap: 0 });
+  const [sensors, setSensors] = useState<SensorsData>({ temp: 0, hum: 0 });
   const [actuators, setActuators] = useState<ActuatorsData>({
     blower: { mode: 'auto', state: false }, compressor: { mode: 'auto', state: false },
     mistmaker: { mode: 'auto', state: false }
   });
   const [setpoints, setSetpoints] = useState<Setpoints>({
-    tempMin: 20, tempMax: 28, humMin: 80, humMax: 95,
-    co2Min: 600, co2Max: 1200, evapMin: 5, evapMax: 15
+    tempMin: 14, tempMax: 16, humMin: 85, humMax: 90
   });
   const [isConnected, setIsConnected] = useState(false);
   
@@ -883,7 +876,7 @@ export default function RealtimeDashboard() {
   const saveSetpoints = (newSp: Setpoints) => {
     setSetpoints(newSp);
     set(ref(db, 'state/setpoints'), newSp);
-    push(ref(db, 'commands'), `SET,${newSp.tempMin},${newSp.tempMax},${newSp.humMin},${newSp.humMax},${Math.round(newSp.co2Min)},${Math.round(newSp.co2Max)},${newSp.evapMin},${newSp.evapMax}`);
+    push(ref(db, 'commands'), `SET,${newSp.tempMin},${newSp.tempMax},${newSp.humMin},${newSp.humMax}`);
   };
 
   // Status helpers use the module-level generic getStatus()
